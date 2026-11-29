@@ -7,6 +7,14 @@ public class RadioCachePlanTest {
     private static final long MIB = RadioCachePlan.MIB;
     private static final long GIB = 1024L * MIB;
 
+    @Test public void prioritizesCoverageThenOriginalThenSmallVariantWithoutInventingAvailability() {
+        assertArrayEquals(new int[] {192, 320, 96}, RadioCachePlan.qualityOrder());
+        assertFalse(RadioCachePlan.advertised(96, new int[] {192, 320}));
+        assertFalse(RadioCachePlan.advertised(192, null));
+        assertTrue(RadioCachePlan.advertised(320, null));
+        assertTrue(RadioCachePlan.advertised(96, new int[] {96, 320}));
+    }
+
     @Test public void fiveGiBIsNotAStop() {
         assertTrue(RadioCachePlan.canStart(5 * GIB, 6 * GIB));
         assertTrue(RadioCachePlan.fits(12 * MIB, 0, 5 * GIB, 6 * GIB));

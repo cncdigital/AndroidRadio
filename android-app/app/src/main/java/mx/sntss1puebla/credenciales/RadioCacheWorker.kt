@@ -56,19 +56,18 @@ class RadioCacheWorker(context: Context, parameters: WorkerParameters) : Worker(
             val cache = RadioAudioCache.get(context)
             val disk = context.noBackupFilesDir
             if (!RadioCachePlan.canStart(cache.cacheSpace, disk.usableSpace)) return Result.success()
-            // Keep the existing 192 kbps coverage. Then add original audio for the same catalogue,
-            // without turning a cached 192 kbps copy back into a 192 kbps request on the second pass.
+            // Fill with playable versions, in this order: broad coverage at 192 kbps,
+            // then original audio, then 96 kbps only if the first two did not fill the budget.
             val songs = RadioPreferences.order(context, RadioCatalog.loadProgram(192, context, preferCachedAudio = false).songs)
             val factory = CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(
                 DefaultHttpDataSource.Factory().setConnectTimeoutMs(10_000).setReadTimeoutMs(15_000))
             var failed = false
-            passes@ for (original in listOf(false, true)) {
+            passes@ for (quality in RadioCachePlan.qualityOrder()) {
                 for (song in songs) {
                     if (!inWindow() || !RadioCachePlan.canStart(cache.cacheSpace, disk.usableSpace)) break@passes
-                    val selected = if (original) 320 else
-                        song.localConfiguration?.uri?.getQueryParameter("quality")?.toIntOrNull() ?: 320
-                    if (original && song.localConfiguration?.uri?.getQueryParameter("quality") == null) continue
-                    val config = RadioAudioCache.exactQuality(song, selected).localConfiguration ?: continue
+                    val available = song.mediaMetadata.extras?.getIntArray(RadioAudioCache.AVAILABLE_QUALITIES)
+                    if (!RadioCachePlan.advertised(quality, available)) continue
+                    val config = RadioAudioCache.exactQuality(song, quality).localConfiguration ?: continue
                     val key = config.customCacheKey ?: continue
                     if (RadioAudioCache.complete(context, key)) continue
                     try {

@@ -88,6 +88,7 @@ internal object RadioCatalog {
                         .setMediaMetadata(MediaMetadata.Builder()
                             .setExtras(android.os.Bundle().apply {
                                 putLong("uploadedAtEpoch", track.optLong("uploadedAtEpoch", 0L).coerceAtLeast(0L))
+                                if (!commercial) putIntArray(RadioAudioCache.AVAILABLE_QUALITIES, available.toIntArray())
                                 if (youtubeDisabled) putBoolean(RadioYoutubePilot.CATALOG_DISABLED, true)
                                 if (verifiedVideo != null) {
                                     putString(RadioYoutubePilot.CATALOG_VIDEO_ID, verifiedVideo.youtubeId())

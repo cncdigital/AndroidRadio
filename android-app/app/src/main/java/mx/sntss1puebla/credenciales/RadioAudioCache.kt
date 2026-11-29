@@ -12,6 +12,7 @@ import java.io.File
 /** One process-wide owner shared by playback and background prefetch. */
 internal object RadioAudioCache {
     const val CAPACITY = RadioCachePlan.CAPACITY
+    const val AVAILABLE_QUALITIES = "radioAvailableQualities"
     @Volatile private var instance: SimpleCache? = null
     @Synchronized fun get(context: Context): SimpleCache = instance ?: SimpleCache(
         // Preserve the directory so updating the limit retains existing cached songs.

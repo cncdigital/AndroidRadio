@@ -12,6 +12,15 @@ final class RadioCachePlan {
 
     private RadioCachePlan() {}
 
+    static int[] qualityOrder() { return new int[] {192, 320, 96}; }
+
+    static boolean advertised(int quality, int[] available) {
+        if (quality == 320) return true;
+        if ((quality != 96 && quality != 192) || available == null) return false;
+        for (int declared : available) if (declared == quality) return true;
+        return false;
+    }
+
     static long originLength(String range) {
         if (range == null) return -1;
         Matcher match = TOTAL.matcher(range.trim());
