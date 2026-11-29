@@ -22,7 +22,7 @@ internal object RadioCatalog {
 
     fun loadSongs(preferredQuality: Int? = null): List<MediaItem> = loadProgram(preferredQuality).songs
 
-    fun loadProgram(preferredQuality: Int? = null, context: Context? = null): Program {
+    fun loadProgram(preferredQuality: Int? = null, context: Context? = null, preferCachedAudio: Boolean = true): Program {
         val connection = (URL("$ORIGIN/api/radio/catalog").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 5_000
@@ -104,7 +104,7 @@ internal object RadioCatalog {
                             .setIsPlayable(true)
                             .setIsBrowsable(false)
                             .build())
-                        .build().let { candidate -> if (context != null) RadioAudioCache.preferCached(context, candidate) else candidate }
+                        .build().let { candidate -> if (context != null && preferCachedAudio) RadioAudioCache.preferCached(context, candidate) else candidate }
                     if (!offline || (context != null && item.localConfiguration?.customCacheKey?.let { RadioAudioCache.complete(context, it) } == true)) add(item)
                 }
               }

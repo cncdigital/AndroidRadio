@@ -11,7 +11,7 @@ import java.io.File
 
 /** One process-wide owner shared by playback and background prefetch. */
 internal object RadioAudioCache {
-    const val CAPACITY = 10L * 1024L * 1024L * 1024L
+    const val CAPACITY = RadioCachePlan.CAPACITY
     @Volatile private var instance: SimpleCache? = null
     @Synchronized fun get(context: Context): SimpleCache = instance ?: SimpleCache(
         // Preserve the directory so updating the limit retains existing cached songs.
@@ -30,7 +30,11 @@ internal object RadioAudioCache {
         val requested = uri.getQueryParameter("quality")?.toIntOrNull() ?: 320
         val qualities = listOf(requested, 192, 320, 96).distinct()
         val cached = qualities.firstOrNull { complete(context, key(item.mediaId, uploaded, it)) }
-        val quality = cached ?: requested
+        return exactQuality(item, cached ?: requested)
+    }
+    fun exactQuality(item: MediaItem, quality: Int): MediaItem {
+        val uri = item.localConfiguration?.uri ?: return item
+        val uploaded = item.mediaMetadata.extras?.getLong("uploadedAtEpoch") ?: 0L
         val target = uri.buildUpon().clearQuery().apply { if (quality != 320) appendQueryParameter("quality", "$quality") }.build()
         return item.buildUpon().setUri(target).setCustomCacheKey(key(item.mediaId, uploaded, quality)).build()
     }
