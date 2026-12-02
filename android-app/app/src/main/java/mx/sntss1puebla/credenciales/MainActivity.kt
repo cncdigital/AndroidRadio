@@ -84,6 +84,8 @@ class MainActivity : ComponentActivity() {
     private var activityVisible = false
     private var visualStyle = RadioVisualStyle.COVER
     private var videoPage: RadioYoutubePilot.Video? = null
+    private var lastRenderedYoutubeVideo: RadioYoutubePilot.Video? = null
+    private var videoDialog: RadioYoutubeDialog? = null
     private var videoPauseRequest: ListenableFuture<SessionResult>? = null
     private lateinit var visualizer: RadioVisualizerView
     private var fullScreen: Dialog? = null
@@ -180,7 +182,7 @@ class MainActivity : ComponentActivity() {
         visualStyle = RadioVisualStyle.fromId(getSharedPreferences("radio_visuals", MODE_PRIVATE).getString("background", null))
         findViewById<RadioArtworkFrame>(R.id.radio_artwork).onBackgroundSwipe = ::changeBackground
         applyBackground()
-        findViewById<Button>(R.id.radio_youtube).setOnClickListener { openYoutubeVideo() }
+        findViewById<ImageButton>(R.id.radio_youtube).setOnClickListener { openYoutubeVideo() }
         findViewById<ImageButton>(R.id.close_radio).setOnClickListener { closeRadioApp() }
         findViewById<ImageButton>(R.id.minimize_radio).setOnClickListener { moveTaskToBack(true) }
         findViewById<ImageButton>(R.id.radio_favorite).setOnClickListener { toggleFavorite() }
@@ -506,6 +508,10 @@ class MainActivity : ComponentActivity() {
         RadioControlIcons.renderPlayback(playButton, player?.isPlaying == true)
         previousButton.isEnabled = player?.hasPreviousMediaItem() == true
         nextButton.isEnabled = player?.hasNextMediaItem() == true
+        val openVideo = videoDialog
+        if (openVideo != null && (openVideo.video != currentYoutubeVideo() || player?.playWhenReady == true)) {
+            closeYoutubeVideo()
+        }
         val videoBecameUnavailable = videoPage != null && videoPage != currentYoutubeVideo()
         if (videoBecameUnavailable) {
             videoPauseRequest = null
@@ -513,7 +519,7 @@ class MainActivity : ComponentActivity() {
         }
         if (item != null) status.setText(R.string.radio_ready)
         val songId = item?.mediaId?.removePrefix("song:")?.toIntOrNull() ?: -1
-        if (videoBecameUnavailable || songId != currentLyricSongId) applyBackground()
+        if (videoBecameUnavailable || songId != currentLyricSongId || lastRenderedYoutubeVideo != currentYoutubeVideo()) applyBackground()
         if (songId != currentLyricSongId) {
             currentLyricSongId = songId
             coverBitmap = null
@@ -681,7 +687,7 @@ class MainActivity : ComponentActivity() {
             }
             setOnClickListener { controls.show() }
         }
-        dialog.findViewById<Button>(R.id.full_youtube).setOnClickListener { openYoutubeVideo() }
+        dialog.findViewById<ImageButton>(R.id.full_youtube).setOnClickListener { openYoutubeVideo() }
         dialog.findViewById<ImageButton>(R.id.full_favorite).setOnClickListener { toggleFavorite() }
         dialog.findViewById<ImageButton>(R.id.full_shuffle).setOnClickListener { shuffleRadio() }
         dialog.findViewById<ImageButton>(R.id.full_capsules).setOnClickListener { toggleCapsuleFrequency() }
@@ -727,10 +733,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun closeYoutubeVideo() {
+        val current = videoDialog
+        videoDialog = null
+        current?.dismiss()
+    }
+
     private fun openYoutubeVideo() {
-        val video = videoPage ?: return
+        val video = currentYoutubeVideo() ?: return
         val controller = browser ?: return
-        if (!activityVisible || isFinishing || isDestroyed || video != currentYoutubeVideo() || videoPauseRequest != null) return
+        if (!activityVisible || isFinishing || isDestroyed || videoDialog != null || videoPauseRequest != null) return
         val args = Bundle().apply {
             putString(RadioYoutubePilot.SONG_ARG, video.mediaId())
             putString(RadioYoutubePilot.VIDEO_ARG, video.youtubeId())
@@ -741,7 +753,7 @@ class MainActivity : ComponentActivity() {
         fun launchWhenPaused(retries: Int, servicePaused: Boolean) {
             if (videoPauseRequest !== request) return
             if (!activityVisible || isFinishing || isDestroyed || browser !== controller ||
-                videoPage != video || currentYoutubeVideo() != video) {
+                videoDialog != null || currentYoutubeVideo() != video) {
                 videoPauseRequest = null
                 return
             }
@@ -754,24 +766,29 @@ class MainActivity : ComponentActivity() {
             if (servicePaused && !controller.playWhenReady) {
                 videoPage = null
                 applyBackground() // Restores the saved art; radio playhead and lyric data are unchanged.
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(video.watchUrl())).addCategory(Intent.CATEGORY_BROWSABLE))
-                } catch (_: ActivityNotFoundException) {
-                    Toast.makeText(this, R.string.radio_youtube_no_handler, Toast.LENGTH_LONG).show()
-                } catch (_: SecurityException) {
-                    Toast.makeText(this, R.string.radio_youtube_no_handler, Toast.LENGTH_LONG).show()
+                val dialog = RadioYoutubeDialog(this, video) { destination ->
+                    if (activityVisible && !isFinishing && currentYoutubeVideo() == video &&
+                        browser === controller && !controller.playWhenReady) {
+                        closeYoutubeVideo()
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, destination)
+                                .addCategory(Intent.CATEGORY_BROWSABLE))
+                        } catch (_: ActivityNotFoundException) {
+                            Toast.makeText(this, R.string.radio_youtube_no_handler, Toast.LENGTH_LONG).show()
+                        } catch (_: SecurityException) {
+                            Toast.makeText(this, R.string.radio_youtube_no_handler, Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
+                videoDialog = dialog
+                dialog.setOnDismissListener { if (videoDialog === dialog) videoDialog = null }
+                dialog.show()
             } else Toast.makeText(this, R.string.radio_youtube_pause_failed, Toast.LENGTH_SHORT).show()
         }
         request.addListener({
             val paused = runCatching { request.get().resultCode == SessionResult.RESULT_SUCCESS }.getOrDefault(false)
             launchWhenPaused(8, paused)
         }, ContextCompat.getMainExecutor(this))
-    }
-
-    private fun renderYoutubeButton(button: Button, video: RadioYoutubePilot.Video?) {
-        button.visibility = if (video == null) View.GONE else View.VISIBLE
-        button.setText(if (video?.liveVersion() == true) R.string.radio_youtube_open_live else R.string.radio_youtube_open)
     }
 
     private fun selectBackground(style: RadioVisualStyle) {
@@ -781,19 +798,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyBackground() {
-        val video = videoPage?.takeIf { it == currentYoutubeVideo() }
-        renderYoutubeButton(findViewById(R.id.radio_youtube), video)
+        val available = currentYoutubeVideo()
+        lastRenderedYoutubeVideo = available
+        val video = videoPage?.takeIf { it == available }
+        RadioYoutubeDialog.renderBadge(findViewById(R.id.radio_youtube), available)
         val original = visualStyle == RadioVisualStyle.COVER || video != null
         cover.visibility = if (original) View.VISIBLE else View.INVISIBLE
         visualizer.style = visualStyle
         visualizer.visibility = if (original) View.GONE else View.VISIBLE
         val label = if (video != null) getString(R.string.radio_youtube_mode)
             else getString(R.string.radio_visual_label, getString(visualStyle.titleRes), visualStyle.ordinal + 1,
-                RadioVisualStyle.entries.size + if (currentYoutubeVideo() != null) 1 else 0)
+                RadioVisualStyle.entries.size + if (available != null) 1 else 0)
         findViewById<RadioArtworkFrame>(R.id.radio_artwork).contentDescription =
             getString(R.string.radio_visual_accessibility, label)
         fullScreen?.let { dialog ->
-            renderYoutubeButton(dialog.findViewById(R.id.full_youtube), video)
+            RadioYoutubeDialog.renderBadge(dialog.findViewById(R.id.full_youtube), available)
             dialog.findViewById<ImageView>(R.id.full_cover).visibility = if (original) View.VISIBLE else View.INVISIBLE
             dialog.findViewById<RadioVisualizerView>(R.id.full_visualizer).apply {
                 style = visualStyle
@@ -823,6 +842,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         activityVisible = false
+        closeYoutubeVideo()
         videoPauseRequest = null // Never launch a late result after leaving this activity.
         if (videoPage != null) {
             videoPage = null
@@ -865,6 +885,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        closeYoutubeVideo()
         fullScreenControls?.dispose()
         fullScreenControls = null
         audioDialog?.dismiss()

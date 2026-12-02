@@ -41,6 +41,10 @@ final class RadioYoutubePilot {
         return null;
     }
 
+    static String embedPath(String id) {
+        return id != null && SAFE_ID.matcher(id).matches() ? "/embed/" + id : null;
+    }
+
     static boolean allowsLaunch(Video queued, Video latestReview, String song, String id, String version) {
         return queued != null && queued.equals(latestReview) && queued.matchesLaunch(song, id, version);
     }

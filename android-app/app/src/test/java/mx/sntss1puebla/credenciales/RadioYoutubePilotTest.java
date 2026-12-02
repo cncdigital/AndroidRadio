@@ -69,4 +69,13 @@ public class RadioYoutubePilotTest {
         }
         assertEquals(1, RadioYoutubePilot.shiftedVisualIndex(6, 1, 6, false));
     }
+
+    @Test public void embedPathCanOnlyContainAValidYouTubeId() {
+        assertEquals("/embed/qqqMyxv5al4", RadioYoutubePilot.embedPath("qqqMyxv5al4"));
+        assertEquals("/embed/AbCdEf_-012", RadioYoutubePilot.embedPath("AbCdEf_-012"));
+        for (String invalid : new String[] {null, "", "https://youtu.be/qqqMyxv5al4",
+                "qqqMyxv5al4?next=1", "qqqMyxv5al4/..", " qqqMyxv5al4", "qqqMyxv5al4\n", "qqqMyxv5al4."}) {
+            assertNull(RadioYoutubePilot.embedPath(invalid));
+        }
+    }
 }

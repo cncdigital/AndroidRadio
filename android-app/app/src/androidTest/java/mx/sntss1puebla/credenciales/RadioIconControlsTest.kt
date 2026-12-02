@@ -106,6 +106,28 @@ class RadioIconControlsTest {
         }
     }
 
+    @Test fun videoBadgeOnlyShowsForAssociatedTracksAndStaysOnArtwork() = instrumentation.runOnMainSync {
+        val official = requireNotNull(RadioYoutubePilot.verified("song:75", "Oye Mujer", "Raymix"))
+        val live = requireNotNull(RadioYoutubePilot.verified("song:384", "Voy a Llenarte Toda", "José José"))
+        val root = normal(420)
+        val full = LayoutInflater.from(root.context).inflate(R.layout.dialog_radio_fullscreen, null)
+        for ((layout, id, artworkId) in listOf(
+            Triple(root, R.id.radio_youtube, R.id.radio_artwork),
+            Triple(full, R.id.full_youtube, R.id.full_artwork),
+        )) {
+            val badge = layout.findViewById<ImageButton>(id)
+            assertSame(layout.findViewById<View>(artworkId), badge.parent)
+            assertEquals(View.GONE, badge.visibility)
+            RadioYoutubeDialog.renderBadge(badge, official)
+            assertEquals(View.VISIBLE, badge.visibility)
+            assertEquals(root.context.getString(R.string.radio_youtube_inline), badge.contentDescription)
+            RadioYoutubeDialog.renderBadge(badge, live)
+            assertEquals(root.context.getString(R.string.radio_youtube_inline_live), badge.tooltipText)
+            RadioYoutubeDialog.renderBadge(badge, null)
+            assertEquals(View.GONE, badge.visibility)
+        }
+    }
+
     @Test fun renderNormalControlsForReview() = instrumentation.runOnMainSync {
         val root = normal(420)
         root.findViewById<TextView>(R.id.song_title).text = "Radio Sindical"

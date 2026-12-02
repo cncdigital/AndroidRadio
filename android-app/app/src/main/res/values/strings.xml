@@ -38,9 +38,15 @@
     <string name="radio_visual_next">Fondo siguiente</string>
     <string name="radio_show_controls">Mostrar controles</string>
     <string name="radio_visual_hint">Desliza la portada a izquierda o derecha para cambiar el fondo. Al maximizar, toca la portada para mostrar los controles. La letra permanece visible.</string>
-    <string name="radio_youtube_mode">Video en YouTube disponible. Activa Abrir en YouTube para verlo en otra app.</string>
+    <string name="radio_youtube_mode">Video disponible. Toca el ícono de video en la portada.</string>
     <string name="radio_youtube_open">Abrir en YouTube</string>
     <string name="radio_youtube_open_live">Abrir en YouTube · versión en vivo</string>
     <string name="radio_youtube_no_handler">No se pudo abrir YouTube. Puedes reanudar la radio manualmente.</string>
     <string name="radio_youtube_pause_failed">La radio no confirmó la pausa. No se abrió YouTube.</string>
+    <string name="radio_youtube_inline">Ver video en Radio Sindical</string>
+    <string name="radio_youtube_inline_live">Ver video en Radio Sindical · versión en vivo</string>
+    <string name="radio_youtube_inline_hint">Si el canal no permite reproducirlo aquí, puedes abrirlo en YouTube.</string>
+    <string name="radio_youtube_inline_network">No se pudo cargar el video. Revisa tu conexión.</string>
+    <string name="radio_youtube_inline_small">Amplía la pantalla para ver el video aquí o ábrelo en YouTube.</string>
+    <string name="radio_close_video">Cerrar video</string>
 </resources>

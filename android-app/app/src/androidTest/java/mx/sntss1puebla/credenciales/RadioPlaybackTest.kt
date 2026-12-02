@@ -4,7 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Bundle
 import android.view.LayoutInflater
-import android.widget.Button
 import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -72,8 +71,8 @@ class RadioPlaybackTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val phone = LayoutInflater.from(context).inflate(R.layout.activity_main, null, false)
         val full = LayoutInflater.from(context).inflate(R.layout.dialog_radio_fullscreen, null, false)
-        assertEquals(android.view.View.GONE, phone.findViewById<Button>(R.id.radio_youtube).visibility)
-        assertEquals(android.view.View.GONE, full.findViewById<Button>(R.id.full_youtube).visibility)
+        assertEquals(android.view.View.GONE, phone.findViewById<android.widget.ImageButton>(R.id.radio_youtube).visibility)
+        assertEquals(android.view.View.GONE, full.findViewById<android.widget.ImageButton>(R.id.full_youtube).visibility)
         assertNotNull(phone.findViewById<android.widget.TextView>(R.id.song_lyrics))
         assertNotNull(full.findViewById<android.widget.TextView>(R.id.full_lyric))
     }
