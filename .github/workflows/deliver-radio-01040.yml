@@ -1,0 +1,67 @@
+name: Entregar Radio Sindical 0.10.40
+
+on:
+  push:
+    branches: [codex/distribute-radio-01040]
+
+permissions:
+  contents: read
+
+jobs:
+  distribute:
+    if: github.repository == 'cncdigital/AndroidRadio' && github.ref == 'refs/heads/codex/distribute-radio-01040'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: apk
+          fetch-depth: 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: RadioSindical-0.10.40-signed-candidate
+          run-id: 46805305274
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/radio-01040
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;36.0.0'
+      - name: Verificar y distribuir el APK
+        env:
+          DISTRIBUTION: "preview"
+          EXPECTED_SHA256: "dbea174679f5d9c14f18766931afa8470405fbaa61aaeba02e8f0ba7b69e02c9"
+        run: |
+          set -euo pipefail
+          apk="$RUNNER_TEMP/radio-01040/RadioSindical-0.10.40-candidate.apk"
+          test -f "$apk"
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$apk" | sha256sum -c -
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          sig=$("$tools/apksigner" verify --print-certs "$apk")
+          grep -Fqi "SHA-256 digest: 89c6a0e71776d62240dd55bdceed9edbe46fe02b7102ae02d6fafae8d0bf642e" <<< "$sig"
+          badging=$("$tools/aapt" dump badging "$apk")
+          grep -q "package: name='mx.sntss1puebla.credenciales' versionCode='50' versionName='0.10.40'" <<< "$badging"
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          if [ "$DISTRIBUTION" = "stable" ]; then
+            test "$(git rev-parse HEAD)" = 4dc93286d4ff984f7437914fcc6c5701209711c0
+            test "$(jq -r .versionCode radio-version.json)" = 37
+            cp "$apk" RadioSindical.apk
+            printf '{"versionCode":50,"versionName":"0.10.40","apkUrl":"https://raw.githubusercontent.com/cncdigital/AndroidRadio/apk/RadioSindical.apk"}\n' > radio-version.json
+            git add RadioSindical.apk radio-version.json
+            git commit -m "APK 0.10.40 firmada de 2e68133"
+            git push origin HEAD:refs/heads/apk
+          elif [ "$DISTRIBUTION" = "preview" ]; then
+            test -z "$(git ls-remote --heads origin refs/heads/apk-0.10.40-preview)"
+            git rm RadioSindical.apk radio-version.json
+            cp "$apk" RadioSindical-0.10.40.apk
+            sha256sum RadioSindical-0.10.40.apk > SHA256SUMS
+            git add RadioSindical-0.10.40.apk SHA256SUMS
+            git commit -m "APK candidata 0.10.40 firmada, descarga voluntaria"
+            git push origin HEAD:refs/heads/apk-0.10.40-preview
+          else
+            exit 1
+          fi
+          git rev-parse HEAD
