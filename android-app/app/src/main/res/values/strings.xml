@@ -49,4 +49,6 @@
     <string name="radio_youtube_inline_network">No se pudo cargar el video. Revisa tu conexión.</string>
     <string name="radio_youtube_inline_small">Amplía la pantalla para ver el video aquí o ábrelo en YouTube.</string>
     <string name="radio_close_video">Cerrar video</string>
+    <string name="radio_collapse_details">Contraer reproductor</string>
+    <string name="radio_expand_details">Expandir reproductor</string>
 </resources>

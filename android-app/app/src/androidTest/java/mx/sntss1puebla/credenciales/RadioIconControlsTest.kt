@@ -36,7 +36,7 @@ class RadioIconControlsTest {
     @Test fun windowIconsAreTopRightAccessibleAndStayAboveScrollingContent() = instrumentation.runOnMainSync {
         for (width in listOf(320, 420, 600)) {
             val root = normal(width)
-            val ids = listOf(R.id.close_radio, R.id.minimize_radio, R.id.maximize_radio)
+            val ids = listOf(R.id.close_radio, R.id.minimize_radio, R.id.maximize_radio, R.id.toggle_radio_details)
             val buttons = ids.map { root.findViewById<ImageButton>(it) }
             val density = root.resources.displayMetrics.density
             buttons.forEach { button ->
@@ -54,7 +54,7 @@ class RadioIconControlsTest {
             assertEquals(rectangles, buttons.map { bounds(root, it) })
             var clicks = 0
             buttons.forEach { it.setOnClickListener { clicks++ }; it.performClick() }
-            assertEquals(3, clicks)
+            assertEquals(ids.size, clicks)
         }
     }
     @Test fun transportFitsSmallScreenAndPlaybackIconDescribesCurrentAction() = instrumentation.runOnMainSync {

@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity() {
     private var currentLyricSongId = -1
     private var timedLyrics: List<TimedLyric> = emptyList()
     private var shownLyricLine = -1
+    private var playerCompact = false
     private var dragStartX = 0f
     private var dragStartY = 0f
     private var lyricStartX = 0f
@@ -185,6 +186,10 @@ class MainActivity : ComponentActivity() {
         findViewById<ImageButton>(R.id.radio_youtube).setOnClickListener { openYoutubeVideo() }
         findViewById<ImageButton>(R.id.close_radio).setOnClickListener { closeRadioApp() }
         findViewById<ImageButton>(R.id.minimize_radio).setOnClickListener { moveTaskToBack(true) }
+        setPlayerCompact(savedInstanceState?.getBoolean("radio.playerCompact") ?: false)
+        findViewById<ImageButton>(R.id.toggle_radio_details).setOnClickListener {
+            setPlayerCompact(!playerCompact)
+        }
         findViewById<ImageButton>(R.id.radio_favorite).setOnClickListener { toggleFavorite() }
         findViewById<ImageButton>(R.id.radio_shuffle).setOnClickListener { shuffleRadio() }
         findViewById<ImageButton>(R.id.radio_capsules).setOnClickListener { toggleCapsuleFrequency() }
@@ -241,6 +246,28 @@ class MainActivity : ComponentActivity() {
         }, ContextCompat.getMainExecutor(this))
         handler.post(tick)
         checkForRadioUpdate()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("radio.playerCompact", playerCompact)
+    }
+
+    private fun setPlayerCompact(compact: Boolean) {
+        playerCompact = compact
+        val visibility = if (compact) View.GONE else View.VISIBLE
+        listOf(R.id.radio_artwork, R.id.radio_cache_status, R.id.song_lyrics_heading, R.id.lyrics_scroll)
+            .forEach { findViewById<View>(it).visibility = visibility }
+
+        val button = findViewById<ImageButton>(R.id.toggle_radio_details)
+        val action = getString(if (compact) R.string.radio_expand_details else R.string.radio_collapse_details)
+        button.contentDescription = action
+        button.tooltipText = action
+        button.rotation = if (compact) 180f else 0f
+
+        // The details and controls are all in the same layout flow: nothing floats over touch targets.
+        val scroll = findViewById<ScrollView>(R.id.radio_screen_scroll)
+        scroll.post { scroll.scrollTo(0, 0) }
     }
 
     private fun checkForRadioUpdate() {
