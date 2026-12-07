@@ -193,8 +193,7 @@ class RadioPlaybackService : MediaLibraryService() {
         if (enabled) finishAnnouncement()
         if (::librarySession.isInitialized) {
             applyAudioEffects()
-            librarySession.connectedControllers.filter { librarySession.isAutoCompanionController(it) || librarySession.isAutomotiveController(it) }
-                .forEach { librarySession.setMediaButtonPreferences(it, automotiveButtons()) }
+            refreshButtons()
         }
     }
 
@@ -222,19 +221,25 @@ class RadioPlaybackService : MediaLibraryService() {
     }
 
     private fun favoriteButton(): CommandButton {
-        val current = player.currentMediaItem
-        val favorite = current != null && RadioPreferences.isFavorite(this, current.mediaId)
-        return CommandButton.Builder(if (favorite) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
-            .setDisplayName(if (favorite) "Quitar de favoritos" else "Guardar favorito")
-            .setSessionCommand(favoriteCommand).setSlots(CommandButton.SLOT_OVERFLOW)
-            .setEnabled(current?.mediaId?.startsWith("song:") == true).build()
+        val id = player.currentMediaItem?.mediaId
+        return RadioFavoriteAction.button(favoriteCommand, id, id != null && RadioPreferences.isFavorite(this, id))
     }
+
+    private fun customButtons(): List<CommandButton> = listOf(favoriteButton(), shuffleButton(), karaokeButton())
+
     private fun refreshButtons() {
         if (!::librarySession.isInitialized) return
-        librarySession.setMediaButtonPreferences(automotiveButtons())
-        librarySession.setCustomLayout(listOf(favoriteButton(), shuffleButton(), karaokeButton()))
+        val custom = customButtons()
+        // The shared platform session must advertise real previous/next actions.
+        // Do not turn those actions into custom buttons that compete with Favorites.
+        librarySession.setMediaButtonPreferences(custom)
+        librarySession.connectedControllers
+            .filter { !librarySession.isMediaNotificationController(it) &&
+                (librarySession.isAutoCompanionController(it) || librarySession.isAutomotiveController(it)) }
+            .forEach { librarySession.setMediaButtonPreferences(it, automotiveButtons(custom)) }
     }
-    private fun automotiveButtons(): List<CommandButton> = listOf(
+
+    private fun automotiveButtons(custom: List<CommandButton> = customButtons()): List<CommandButton> = listOf(
         CommandButton.Builder(CommandButton.ICON_PREVIOUS)
             .setDisplayName("Canción anterior")
             .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
@@ -245,10 +250,7 @@ class RadioPlaybackService : MediaLibraryService() {
             .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
             .setSlots(CommandButton.SLOT_FORWARD)
             .build(),
-        favoriteButton(),
-        shuffleButton(),
-        karaokeButton(),
-    )
+    ) + custom
 
     private fun isOwnPhoneController(controller: MediaSession.ControllerInfo): Boolean =
         controller.packageName == packageName && controller.uid == applicationInfo.uid
@@ -270,7 +272,7 @@ class RadioPlaybackService : MediaLibraryService() {
             }
             val result = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
                 .setAvailablePlayerCommands(RadioPlaybackActions.externalCommands())
-                .setMediaButtonPreferences(automotiveButtons())
+                .setMediaButtonPreferences(if (notification) customButtons() else automotiveButtons())
                 .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(karaokeCommand).add(shuffleCommand).add(favoriteCommand).build())
             return result.build()
         }
@@ -560,6 +562,7 @@ class RadioPlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         librarySession = MediaLibrarySession.Builder(this, player, callback)
             .setSessionActivity(openApp)
+            .setMediaButtonPreferences(customButtons())
             .build()
         publishAudioState()
         // Warm the public song catalog without blocking Android Auto's connection.
