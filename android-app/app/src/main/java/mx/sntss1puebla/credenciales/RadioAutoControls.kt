@@ -1,0 +1,37 @@
+package mx.sntss1puebla.credenciales
+
+import android.os.Bundle
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+
+@androidx.annotation.OptIn(UnstableApi::class)
+internal object RadioAutoControls {
+    val karaoke = SessionCommand("radio.karaoke.toggle", Bundle.EMPTY)
+    val favorite = SessionCommand("radio.favorite.toggle", Bundle.EMPTY)
+    val shuffle = SessionCommand("radio.queue.shuffle", Bundle.EMPTY)
+
+    fun commands(includeKaraoke: Boolean) =
+        MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+            .add(shuffle).add(favorite)
+            .apply { if (includeKaraoke) add(karaoke) }
+            .build()
+
+    // Leave CENTRAL/BACK/FORWARD to the native play/pause and skip actions. Media3
+    // converts explicit BACK/FORWARD preferences into custom actions on legacy hosts.
+    fun buttons(songId: String?, saved: Boolean, canShuffle: Boolean, singing: Boolean) = listOf(
+        CommandButton.Builder(CommandButton.ICON_SHUFFLE_ON)
+            .setDisplayName("Aleatorio")
+            .setSessionCommand(shuffle)
+            .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
+            .setEnabled(canShuffle)
+            .build(),
+        RadioFavoriteAction.button(favorite, songId, saved),
+        CommandButton.Builder(CommandButton.ICON_SETTINGS)
+            .setDisplayName(if (singing) "Apagar karaoke" else "Karaoke · reducir voz")
+            .setSessionCommand(karaoke)
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build(),
+    )
+}

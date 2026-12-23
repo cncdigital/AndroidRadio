@@ -8,6 +8,8 @@ internal object RadioPlaybackActions {
         .addAllCommands()
         .remove(Player.COMMAND_SEEK_BACK)
         .remove(Player.COMMAND_SEEK_FORWARD)
+        // The weighted queue owns shuffle. Native shuffle would also shuffle commercials.
+        .remove(Player.COMMAND_SET_SHUFFLE_MODE)
         .build()
 
     fun resume(player: Player) {
