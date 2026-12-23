@@ -1,6 +1,9 @@
 package mx.sntss1puebla.credenciales
 
+import android.Manifest
+import android.os.Build
 import android.view.View
+import androidx.test.platform.app.InstrumentationRegistry
 import android.widget.ImageButton
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -17,6 +20,13 @@ class RadioCompactPlayerTest {
             R.id.previous_song, R.id.play_native_radio, R.id.next_song, R.id.song_seek,
             R.id.radio_secondary_controls, R.id.quality_spinner,
         )
+        // Keep the runtime permission dialog from pausing this layout/recreation test.
+        // This runs only in the instrumented Android test process.
+        if (Build.VERSION.SDK_INT >= 33) {
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            instrumentation.uiAutomation.grantRuntimePermission(
+                instrumentation.targetContext.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val toggle = activity.findViewById<ImageButton>(R.id.toggle_radio_details)

@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.ScrollView
 import android.widget.TextView
@@ -29,9 +30,11 @@ class RadioIconControlsTest {
         return root
     }
     private fun bounds(root: View, child: View): Rect {
-        val location = IntArray(2); val base = IntArray(2)
-        child.getLocationOnScreen(location); root.getLocationOnScreen(base)
-        return Rect(location[0]-base[0], location[1]-base[1], location[0]-base[0]+child.width, location[1]-base[1]+child.height)
+        // These measured views have no window. Screen coordinates are always (0,0)
+        // until attachment, so transform the actual child rectangle into root space.
+        val rect = Rect(0, 0, child.width, child.height)
+        (root as ViewGroup).offsetDescendantRectToMyCoords(child, rect)
+        return rect
     }
     @Test fun windowIconsAreTopRightAccessibleAndStayAboveScrollingContent() = instrumentation.runOnMainSync {
         for (width in listOf(320, 420, 600)) {
