@@ -65,7 +65,6 @@ class MainActivity : ComponentActivity() {
     private var audioDialog: AlertDialog? = null
     private var karaokeActive = false
     private var playWhenConnected = false
-    private var shuffleWhenConnected = false
     private lateinit var title: TextView
     private lateinit var artist: TextView
     private lateinit var status: TextView
@@ -242,10 +241,8 @@ class MainActivity : ComponentActivity() {
             browser?.addListener(listener)
             render()
             if (playWhenConnected) {
-                val shuffleFirst = shuffleWhenConnected
                 playWhenConnected = false
-                shuffleWhenConnected = false
-                startRadio(randomizeAtStart = shuffleFirst)
+                startRadio()
             }
         }, ContextCompat.getMainExecutor(this))
         handler.post(tick)
@@ -314,17 +311,16 @@ class MainActivity : ComponentActivity() {
         RadioPlaybackActions.resume(player)
     }
 
-    private fun startRadio(randomizeAtStart: Boolean = false) {
+    private fun startRadio() {
         val controller = browser ?: run {
             playWhenConnected = true
-            shuffleWhenConnected = randomizeAtStart
             status.setText(R.string.radio_connecting)
             return
         }
         status.setText(R.string.radio_connecting)
         playButton.isEnabled = false
         findViewById<ImageButton>(R.id.radio_shuffle).isEnabled = false
-        val songsFuture = controller.getChildren(RadioCatalog.SONGS_ID, 0, 500, null)
+        val songsFuture = controller.getChildren(RadioCatalog.SONGS_ID, 0, 2000, null)
         songsFuture.addListener({
             playButton.isEnabled = true
             findViewById<ImageButton>(R.id.radio_shuffle).isEnabled = true
@@ -333,7 +329,7 @@ class MainActivity : ComponentActivity() {
                 status.setText(R.string.radio_sign_in)
                 return@addListener
             }
-            controller.setMediaItems(if (randomizeAtStart) RadioShuffle.upcoming(songs) else songs)
+            controller.setMediaItems(songs)
             controller.prepare()
             controller.play()
             render()
@@ -343,7 +339,7 @@ class MainActivity : ComponentActivity() {
     private fun shuffleRadio() {
         val controller = browser
         if (controller == null || controller.mediaItemCount == 0) {
-            startRadio(randomizeAtStart = true)
+            startRadio()
             return
         }
         val request = controller.sendCustomCommand(
@@ -354,7 +350,7 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 val message = if (succeeded) "Canciones siguientes mezcladas; la actual continúa."
-                    else "No se pudieron mezclar las canciones. Intenta de nuevo."
+                    else "No hay otra combinación disponible con estas prioridades."
                 Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
             }
         }, ContextCompat.getMainExecutor(this))

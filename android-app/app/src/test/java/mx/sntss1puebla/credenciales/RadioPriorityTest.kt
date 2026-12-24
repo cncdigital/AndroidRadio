@@ -1,26 +1,48 @@
 package mx.sntss1puebla.credenciales
 
+import kotlin.random.Random
 import org.junit.Assert.*
 import org.junit.Test
-import kotlin.random.Random
 
 class RadioPriorityTest {
-    data class Song(val id: String, val uploaded: Long, val favorite: Int = 0)
-    private val now = 1_800_000_000_000L
-    private fun order(songs: List<Song>, seed: Int, previous: String? = null) = RadioPriority.order(
-        songs, previous, { it.id }, { it.uploaded }, { it.favorite }, now, Random(seed))
-    @Test fun freshSongsWinMoreOftenButEverySongRemainsInEachRound() {
-        val songs = listOf(Song("old", now - 30L * 86_400_000), Song("new", now - 1000))
-        val recentFirst = (0..999).count { order(songs, it).first().id == "new" }
-        assertTrue(recentFirst > 750)
-        assertTrue(recentFirst < 1000)
-        repeat(30) { assertEquals(setOf("old", "new"), order(songs, it).map { it.id }.toSet()) }
+    data class Song(val id: String, val plays: Int, val preference: Int = 4)
+    private fun order(items: List<Song>, seed: Int, previous: String? = null, mix: Boolean = false) =
+        RadioPriority.order(items, previous, { it.id }, { it.plays }, { it.preference }, Random(seed), mix)
+            .map { it.id }
+
+    @Test fun leastPlayedThenSongArtistGenreOthers() {
+        val songs = listOf(Song("other", 1), Song("genre", 2, 3), Song("artist", 7, 2),
+            Song("heart", 9, 1), Song("rare", 0), Song("heart", 9, 1))
+        repeat(100) { seed ->
+            assertEquals(listOf("rare","heart","artist","genre","other"), order(songs, seed))
+            assertEquals(listOf("rare","heart","artist","genre","other"), order(songs.reversed(), seed, mix = true))
+        }
     }
-    @Test fun avoidsImmediateRepeatDeduplicatesAndRetainsFavoriteWeight() {
-        val songs = listOf(Song("a", 0), Song("b", 0, 8), Song("a", 0))
-        assertTrue((0..999).count { order(songs, it).first().id == "b" } > 800)
-        assertEquals("a", order(songs, 1, "b").first().id)
-        assertEquals(2, order(songs, 1).size)
+
+    @Test fun equalCountsUseTastesAndEachTierVariesWithoutReplacement() {
+        val songs = (1..4).flatMap { listOf(Song("a$it", 0, it), Song("b$it", 0, it)) }
+        val permutations = (0..99).map { order(songs, it) }
+        for (tier in 1..4) {
+            val offset = (tier - 1) * 2
+            assertEquals(setOf("a$tier","b$tier"), permutations.map { it[offset] }.toSet())
+        }
+        permutations.forEach { assertEquals(songs.map { it.id }.sorted(), it.sorted()) }
+    }
+
+    @Test fun shuffleNeverRotatesAcrossTiersAndNoBoundaryRepeat() {
+        val songs = listOf(Song("one", 0), Song("two", 1, 1), Song("three", 1, 1))
+        repeat(50) {
+            assertEquals(listOf("one","three","two"), order(songs, it, mix = true))
+            assertNotEquals("one", order(songs, it, "one").first())
+        }
+        assertEquals(listOf("one"), order(listOf(songs.first()), 0, "one"))
         assertTrue(order(emptyList(), 1).isEmpty())
+    }
+
+    @Test fun everyMinimumCanLeadEvenWhenCountsAreNonzero() {
+        val songs = listOf(Song("a", 3), Song("b", 3), Song("heart", 8, 1))
+        val orders = (0..99).map { order(songs, it) }
+        assertEquals(setOf("a", "b"), orders.map { it.first() }.toSet())
+        assertTrue(orders.all { it.last() == "heart" })
     }
 }

@@ -39,18 +39,29 @@ internal object RadioPreferences {
         context.getSharedPreferences("radio", Context.MODE_PRIVATE).edit()
             .remove("favorite_artists").remove("favorite_genres").remove("favorite_songs").apply()
     }
-    fun order(context: Context, songs: List<MediaItem>, previousId: String? = null): List<MediaItem> {
+    fun order(context: Context, songs: List<MediaItem>, previousId: String? = null,
+              forceMix: Boolean = false, completingId: String? = null): List<MediaItem> {
         val tastes = read(context)
-        return RadioPriority.order(songs, previousId, { it.mediaId },
-            { it.mediaMetadata.extras?.getLong("uploadedAtEpoch") ?: 0L }, { song ->
-                (if (song.mediaId in tastes.songs) 8 else 0) +
-                (if (key(song.mediaMetadata.artist?.toString().orEmpty()) in tastes.artists) 3 else 0) +
-                (if (key(song.mediaMetadata.genre?.toString().orEmpty()) in tastes.genres) 3 else 0)
-            })
+        val counts = context.getSharedPreferences("radio_listens", Context.MODE_PRIVATE).all
+        return RadioPriority.order(songs, previousId, { it.mediaId }, { song ->
+            val count = (counts[song.mediaId] as? Int)?.coerceAtLeast(0) ?: 0
+            if (song.mediaId == completingId && count < Int.MAX_VALUE) count + 1 else count
+        }, { song ->
+            when {
+                song.mediaId in tastes.songs -> 1
+                key(song.mediaMetadata.artist?.toString().orEmpty()) in tastes.artists -> 2
+                key(song.mediaMetadata.genre?.toString().orEmpty()) in tastes.genres -> 3
+                else -> 4
+            }
+        }, forceMix = forceMix)
     }
+
+    fun lastCompleted(context: Context): String? =
+        context.getSharedPreferences("radio", Context.MODE_PRIVATE).getString("last_completed_song", null)
 
     fun recordCompleted(context: Context, id: String) {
         if (!Regex("song:[1-9][0-9]{0,12}").matches(id)) return
+        context.getSharedPreferences("radio", Context.MODE_PRIVATE).edit().putString("last_completed_song", id).apply()
         val history = context.getSharedPreferences("radio_listens", Context.MODE_PRIVATE)
         val count = history.getInt(id, 0).coerceAtLeast(0)
         history.edit().putInt(id, if (count == Int.MAX_VALUE) count else count + 1).apply()

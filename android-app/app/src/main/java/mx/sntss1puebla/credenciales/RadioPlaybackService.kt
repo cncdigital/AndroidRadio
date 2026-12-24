@@ -165,11 +165,25 @@ class RadioPlaybackService : MediaLibraryService() {
         if (start !in 1 until end) return false
         val tail = (start until end).map { player.getMediaItemAt(it) }
         val ranked = RadioPreferences.order(this, tail.filter { it.mediaId.startsWith("song:") },
-            player.currentMediaItem?.mediaId)
-        val next = RadioQueueOrder.rankedTail(tail, ranked, { it.mediaId }, explicitShuffle)
+            player.currentMediaItem?.mediaId, forceMix = explicitShuffle)
+        // Never let the generic fallback rotate across different priority tiers.
+        val next = RadioQueueOrder.rankedTail(tail, ranked, { it.mediaId }, false)
         if (next == tail) return false
         player.replaceMediaItems(start, end, next)
         return true
+    }
+
+    // Repeat-all preloads slot zero. Choose it before the last song finishes,
+    // anticipating its completion without writing a listen for a manual skip.
+    private fun prepareNextRound() {
+        val last = player.mediaItemCount - 1
+        if (last < 1 || player.currentMediaItemIndex != last) return
+        val current = player.currentMediaItem?.mediaId ?: return
+        val queue = (0..last).map { player.getMediaItemAt(it) }
+        if (queue.any { !it.mediaId.startsWith("song:") }) return
+        val first = RadioPreferences.order(this, queue, current, completingId = current).first()
+        val from = queue.indexOfFirst { it.mediaId == first.mediaId }
+        if (from in 1 until last) player.moveMediaItem(from, 0)
     }
 
     private fun setKaraoke(enabled: Boolean) {
@@ -251,7 +265,8 @@ class RadioPlaybackService : MediaLibraryService() {
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             // Media3 performs prepare/play. Never start audio from a metadata-only request.
             return Futures.transform(Futures.nonCancellationPropagating(loadSongsIfNeeded()), { loaded ->
-                val catalog = requireNotNull(loaded)
+                val catalog = RadioPreferences.order(this@RadioPlaybackService, requireNotNull(loaded),
+                    RadioPreferences.lastCompleted(this@RadioPlaybackService))
                 check(catalog.isNotEmpty()) { "Catálogo sin canciones disponibles" }
                 MediaSession.MediaItemsWithStartPosition(
                     if (isForPlayback) catalog else catalog.take(1), 0, C.TIME_UNSET)
@@ -382,12 +397,17 @@ class RadioPlaybackService : MediaLibraryService() {
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             val car = mediaSession.isAutoCompanionController(browser) || mediaSession.isAutomotiveController(browser)
+            val phoneStart = !car && isOwnPhoneController(mediaSession, browser) &&
+                mediaItems.size > 1 && startIndex <= 0
             val loaded = Futures.nonCancellationPropagating(loadSongsIfNeeded())
             return Futures.transform(loaded, { items ->
                 val catalog = requireNotNull(items)
                 val resolved = RadioQueueResolver.resolve(mediaItems, startIndex, catalog)
                 require(mediaItems.isEmpty() || resolved.mediaItems.isNotEmpty()) { "Selección no disponible" }
-                val queue = if (car && resolved.mediaItems.isNotEmpty()) {
+                val queue = if (phoneStart) {
+                    RadioQueueResolution(RadioPreferences.order(this@RadioPlaybackService, catalog,
+                        RadioPreferences.lastCompleted(this@RadioPlaybackService)), 0)
+                } else if (car && resolved.mediaItems.isNotEmpty()) {
                     val selected = resolved.mediaItems[resolved.startIndex]
                     val rest = RadioPreferences.order(this@RadioPlaybackService,
                         catalog.filter { it.mediaId != selected.mediaId }, selected.mediaId)
@@ -512,6 +532,8 @@ class RadioPlaybackService : MediaLibraryService() {
                     (natural || previous != item.mediaId)) {
                     capsuleCadence.enterSong(item.mediaId, endedSong, previous?.startsWith("commercial:") == true)
                 }
+                if (item != null && player.currentMediaItemIndex == player.mediaItemCount - 1)
+                    mainHandler.post { if (!closed && player.currentMediaItem?.mediaId == item.mediaId) prepareNextRound() }
                 if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || item == null) {
                     if (item?.mediaId?.startsWith("song:") == true)
                         mainHandler.post { if (player.currentMediaItem?.mediaId == item.mediaId) announceIfDue(item) }
@@ -716,18 +738,15 @@ class RadioPlaybackService : MediaLibraryService() {
             RadioCatalog.youtubeFor(item)?.let { item.mediaId to it }
         }.toMap()
         if (program.songs.isEmpty() && songs.isNotEmpty()) return
-        val previousFirst = getSharedPreferences("radio", MODE_PRIVATE).getString("first", null)
+        val previousFirst = RadioPreferences.lastCompleted(this)
         val previousSongs = songs
         val existing = previousSongs.map { it.mediaId }.toSet()
         val byId = program.songs.associateBy { it.mediaId }
         val arrivals = if (existing.isEmpty()) emptySet() else byId.keys - existing
-        val ordered = if (existing.isEmpty()) RadioPreferences.order(this, program.songs, previousFirst).let { shuffled ->
-            if (shuffled.size > 1 && shuffled.first().mediaId == previousFirst)
-                shuffled.toMutableList().apply { add(0, removeAt(1)) } else shuffled
-        } else RadioPreferences.order(this, program.songs.filter { it.mediaId !in existing }) +
-            previousSongs.mapNotNull { prior -> byId[prior.mediaId] }
+        val ordered = if (existing.isEmpty() || arrivals.isNotEmpty()) {
+            RadioPreferences.order(this, program.songs, previousFirst)
+        } else previousSongs.mapNotNull { prior -> byId[prior.mediaId] }
         songs = ordered
-        if (existing.isEmpty()) ordered.firstOrNull()?.let { getSharedPreferences("radio", MODE_PRIVATE).edit().putString("first", it.mediaId).apply() }
         mainHandler.post {
             if (closed) return@post
             commercials = program.commercials
@@ -736,7 +755,11 @@ class RadioPlaybackService : MediaLibraryService() {
                 val index = player.currentMediaItemIndex
                 val queue = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
                 if (index !in queue.indices) return@post
-                val tail = RadioQueueOrder.refreshedTail(queue, index, ordered, arrivals) { it.mediaId }
+                val pending = RadioQueueOrder.refreshedTail(queue, index, ordered, emptySet()) { it.mediaId }
+                val tail = if (arrivals.isEmpty()) pending else {
+                    val ranked = RadioPreferences.order(this, pending.filter { it.mediaId.startsWith("song:") })
+                    RadioQueueOrder.rankedTail(pending, ranked, { it.mediaId }, false)
+                }
                 if (tail != queue.subList(index + 1, queue.size))
                     player.replaceMediaItems(index + 1, queue.size, tail)
             }
@@ -745,7 +768,10 @@ class RadioPlaybackService : MediaLibraryService() {
 
     private fun applyTastes() {
         tastesPending = player.currentMediaItem?.mediaId?.startsWith("commercial:") == true
-        if (!tastesPending) reorderUpcoming(explicitShuffle = false)
+        if (!tastesPending) {
+            reorderUpcoming(explicitShuffle = false)
+            prepareNextRound()
+        }
     }
 
     private fun finishAnnouncement() {
