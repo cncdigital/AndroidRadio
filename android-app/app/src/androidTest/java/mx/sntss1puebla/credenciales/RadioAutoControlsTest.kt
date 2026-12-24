@@ -9,6 +9,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaBrowser
+import androidx.media3.session.MediaController
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionToken
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -93,6 +96,89 @@ class RadioAutoControlsTest {
         assertTrue(commercial[0].isEnabled)
         assertFalse(commercial[1].isEnabled)
         assertEquals("Apagar karaoke", commercial[2].displayName.toString())
+    }
+
+    @Test fun oneSecondarySlotGoesToAnEnabledAction() = withPlayer { player ->
+        for (slot in listOf(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_FORWARD_SECONDARY)) {
+            val screen = CommandButton.DisplayConstraints.Builder().setMaxButtonsForSlot(slot, 1).build()
+            for (canShuffle in listOf(true, false)) {
+                val buttons = RadioAutoControls.buttons("song:2", false, canShuffle, false)
+                val visible = screen.resolve(buttons, player).single { it.slots.get(0) == slot }
+                assertTrue(visible.isEnabled)
+                assertEquals(if (canShuffle) RadioAutoControls.shuffle else RadioAutoControls.favorite,
+                    visible.sessionCommand)
+            }
+        }
+    }
+
+    @Test fun shuffleNeedsTwoDistinctUpcomingSongsAndIgnoresCommercials() = withPlayer { player ->
+        fun pending(vararg ids: String) {
+            player.setMediaItems((listOf("song:1") + ids).map {
+                MediaItem.Builder().setMediaId(it).setUri("file:///test.mp3").build()
+            }, 0, 12_000)
+        }
+        pending("commercial:1", "song:2", "song:2")
+        assertFalse(RadioPlaybackActions.canShuffleUpcoming(context, player))
+        pending("song:2", "commercial:1", "song:3")
+        assertTrue(RadioPlaybackActions.canShuffleUpcoming(context, player))
+        player.seekToNext()
+        assertFalse(RadioPlaybackActions.canShuffleUpcoming(context, player))
+        player.clearMediaItems()
+        assertFalse(RadioPlaybackActions.canShuffleUpcoming(context, player))
+    }
+
+    @Test fun carSelectionKeepsBrowseNeighborsWithoutReRanking() = withPlayer { player ->
+        val catalog = (0 until player.mediaItemCount).map(player::getMediaItemAt)
+        for (index in catalog.indices) {
+            val cycle = RadioQueueResolver.resolve(listOf(catalog[index]), -1, catalog).startCycleHere()
+            assertEquals(0, cycle.startIndex)
+            assertEquals(catalog.size, cycle.mediaItems.distinctBy { it.mediaId }.size)
+            player.setMediaItems(cycle.mediaItems, cycle.startIndex, 45_000L)
+            assertEquals(catalog[index].mediaId, player.currentMediaItem?.mediaId)
+            player.seekToPrevious()
+            assertEquals(catalog[(index + 2) % 3].mediaId, player.currentMediaItem?.mediaId)
+            player.seekToNext()
+            player.seekToNext()
+            assertEquals(catalog[(index + 1) % 3].mediaId, player.currentMediaItem?.mediaId)
+        }
+    }
+
+    @Test fun connectionPolicySeparatesCarNotificationPhoneAndUntrustedClients() = withPlayer { player ->
+        val callback = RadioPlaybackService().callback
+        val session = MediaLibraryService.MediaLibrarySession.Builder(context, player, callback)
+            .setId("auto-policy").build()
+        try {
+            fun connect(pkg: String, trusted: Boolean = true, notification: Boolean = false):
+                MediaSession.ConnectionResult {
+                val hints = Bundle().apply {
+                    if (notification) putBoolean(MediaController.KEY_MEDIA_NOTIFICATION_CONTROLLER_FLAG, true)
+                }
+                val uid = if (pkg == context.packageName) android.os.Process.myUid() else 54321
+                val info = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+                    pkg, 10, uid, 1, 1, trusted, hints, true)
+                return callback.onConnectAsync(session, info).get(1, TimeUnit.SECONDS)
+            }
+            val car = "com.google.android.projection.gearhead"
+            for (result in listOf(connect(car), connect("com.android.car.media"),
+                    connect(context.packageName, notification = true))) {
+                assertEquals(RadioPlaybackActions.externalCommands(), result.availablePlayerCommands)
+                assertTrue(result.availableSessionCommands.contains(RadioAutoControls.favorite))
+                assertTrue(result.availableSessionCommands.contains(RadioAutoControls.shuffle))
+                assertTrue(result.availableSessionCommands.contains(RadioAutoControls.karaoke))
+            }
+            val phone = connect(context.packageName)
+            assertTrue(phone.availablePlayerCommands.contains(Player.COMMAND_SEEK_BACK))
+            assertFalse(phone.availableSessionCommands.contains(RadioAutoControls.karaoke))
+            val unknown = connect(car, trusted = false)
+            assertFalse(unknown.availableSessionCommands.contains(RadioAutoControls.favorite))
+            assertFalse(unknown.availableSessionCommands.contains(RadioAutoControls.shuffle))
+            assertFalse(unknown.availablePlayerCommands.contains(Player.COMMAND_PLAY_PAUSE))
+            assertEquals(1, player.currentMediaItemIndex)
+            assertEquals(45_000L, player.currentPosition)
+            assertFalse(player.playWhenReady)
+        } finally {
+            session.release()
+        }
     }
 
     // Run in a clean test profile. Connect through the manifest, without launching MainActivity.

@@ -20,18 +20,22 @@ internal object RadioAutoControls {
 
     // Leave CENTRAL/BACK/FORWARD to the native play/pause and skip actions. Media3
     // converts explicit BACK/FORWARD preferences into custom actions on legacy hosts.
-    fun buttons(songId: String?, saved: Boolean, canShuffle: Boolean, singing: Boolean) = listOf(
-        CommandButton.Builder(CommandButton.ICON_SHUFFLE_ON)
+    fun buttons(songId: String?, saved: Boolean, canShuffle: Boolean, singing: Boolean): List<CommandButton> {
+        val mix = CommandButton.Builder(CommandButton.ICON_SHUFFLE_ON)
             .setDisplayName("Aleatorio")
             .setSessionCommand(shuffle)
-            .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
+            .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
             .setEnabled(canShuffle)
-            .build(),
-        RadioFavoriteAction.button(favorite, songId, saved),
-        CommandButton.Builder(CommandButton.ICON_SETTINGS)
+            .build()
+        val heart = RadioFavoriteAction.button(favorite, songId, saved)
+        val voice = CommandButton.Builder(CommandButton.ICON_SETTINGS)
             .setDisplayName(if (singing) "Apagar karaoke" else "Karaoke · reducir voz")
             .setSessionCommand(karaoke)
             .setSlots(CommandButton.SLOT_OVERFLOW)
-            .build(),
-    )
+            .build()
+        // Media3 can allocate a slot even to a disabled button. Give the only
+        // secondary slot to the usable action on short queues.
+        return if (!canShuffle && heart.isEnabled) listOf(heart, mix, voice)
+        else listOf(mix, heart, voice)
+    }
 }

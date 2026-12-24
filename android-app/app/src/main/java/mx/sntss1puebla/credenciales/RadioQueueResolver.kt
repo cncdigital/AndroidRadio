@@ -5,7 +5,13 @@ import androidx.media3.common.MediaItem
 internal data class RadioQueueResolution(
     val mediaItems: List<MediaItem>,
     val startIndex: Int,
-)
+) {
+    // Start a fresh cycle with all other songs pending, in circular catalog order.
+    fun startCycleHere(): RadioQueueResolution {
+        if (startIndex !in 1 until mediaItems.size) return this
+        return RadioQueueResolution(mediaItems.drop(startIndex) + mediaItems.take(startIndex), 0)
+    }
+}
 
 /** Resolves car selections only against the current public catalog and restores the full queue. */
 internal object RadioQueueResolver {

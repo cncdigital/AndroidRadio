@@ -40,7 +40,8 @@ internal object RadioPreferences {
             .remove("favorite_artists").remove("favorite_genres").remove("favorite_songs").apply()
     }
     fun order(context: Context, songs: List<MediaItem>, previousId: String? = null,
-              forceMix: Boolean = false, completingId: String? = null): List<MediaItem> {
+              forceMix: Boolean = false, completingId: String? = null,
+              keepTieOrder: Boolean = false): List<MediaItem> {
         val tastes = read(context)
         val counts = context.getSharedPreferences("radio_listens", Context.MODE_PRIVATE).all
         return RadioPriority.order(songs, previousId, { it.mediaId }, { song ->
@@ -53,7 +54,7 @@ internal object RadioPreferences {
                 key(song.mediaMetadata.genre?.toString().orEmpty()) in tastes.genres -> 3
                 else -> 4
             }
-        }, forceMix = forceMix)
+        }, forceMix = forceMix, keepTieOrder = keepTieOrder)
     }
 
     fun lastCompleted(context: Context): String? =

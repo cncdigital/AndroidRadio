@@ -9,7 +9,7 @@ internal object RadioFavoriteAction {
             .setDisplayName(if (favorite) "Quitar de favoritos" else "Guardar favorito")
             .setSessionCommand(command)
             // Offer a visible secondary position; keep a fallback for legacy hosts.
-            .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
+            .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
             .setEnabled(mediaId?.startsWith("song:") == true)
             .build()
 }

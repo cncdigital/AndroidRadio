@@ -45,4 +45,17 @@ class RadioPriorityTest {
         assertEquals(setOf("a", "b"), orders.map { it.first() }.toSet())
         assertTrue(orders.all { it.last() == "heart" })
     }
+
+    @Test fun browseIsStableWithinTiersAndPreviewDetectsFixedOrder() {
+        val heart = Song("heart", 1, 1)
+        val x = Song("x", 1)
+        val y = Song("y", 1)
+        val rare = Song("rare", 0)
+        fun stable(items: List<Song>, mix: Boolean = false) = RadioPriority.order(
+            items, null, { it.id }, { it.plays }, { it.preference },
+            forceMix = mix, keepTieOrder = true)
+        assertEquals(listOf(rare, heart, y, x), stable(listOf(y, heart, x, rare)))
+        assertEquals(listOf(rare, heart, x), stable(listOf(rare, heart, x), true))
+        assertEquals(listOf(rare, heart, x, y), stable(listOf(rare, heart, y, x), true))
+    }
 }

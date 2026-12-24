@@ -6,7 +6,7 @@ import kotlin.random.Random
 internal object RadioPriority {
     fun <T> order(items: List<T>, previous: String?, id: (T) -> String,
         listens: (T) -> Int, preference: (T) -> Int, random: Random = Random.Default,
-        forceMix: Boolean = false): List<T> {
+        forceMix: Boolean = false, keepTieOrder: Boolean = false): List<T> {
         val unique = items.distinctBy(id)
         if (unique.size < 2) return unique
         val counts = unique.map { listens(it).coerceAtLeast(0) }
@@ -16,7 +16,8 @@ internal object RadioPriority {
             if (hasSpread && counts[i] == minimum) 0 else preference(unique[i]).coerceIn(1, 4)
         }
         // A stable sort after Fisher-Yates leaves each tier uniformly shuffled.
-        val indices = unique.indices.shuffled(random).sortedBy { tiers[it] }.toMutableList()
+        val base = if (keepTieOrder) unique.indices.toList() else unique.indices.shuffled(random)
+        val indices = base.sortedBy { tiers[it] }.toMutableList()
         if (id(unique[indices.first()]) == previous) {
             // A real last-played song should not immediately repeat across rounds.
             java.util.Collections.swap(indices, 0, 1)

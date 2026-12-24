@@ -14,8 +14,8 @@ class RadioFavoriteActionTest {
 
     @Test fun heartOffersSecondarySpaceAndLegacyFallbackWithoutReplacingNavigation() {
         val button = RadioFavoriteAction.button(toggle, "song:synthetic", false)
-        assertEquals(CommandButton.SLOT_BACK_SECONDARY, button.slots.get(0))
-        assertEquals(CommandButton.SLOT_FORWARD_SECONDARY, button.slots.get(1))
+        assertEquals(CommandButton.SLOT_FORWARD_SECONDARY, button.slots.get(0))
+        assertEquals(CommandButton.SLOT_BACK_SECONDARY, button.slots.get(1))
         assertEquals(CommandButton.SLOT_OVERFLOW, button.slots.get(2))
         assertEquals(3, button.slots.length())
         assertEquals(toggle, button.sessionCommand)

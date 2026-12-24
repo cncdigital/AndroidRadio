@@ -13,8 +13,8 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 54
-        versionName = "0.10.44"
+        versionCode = 55
+        versionName = "0.10.45"
     }
 
     // Keep this block in every packaged version: an update must use the installed APK's signing key.

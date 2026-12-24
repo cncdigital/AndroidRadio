@@ -59,7 +59,9 @@ class RadioPlaybackService : MediaLibraryService() {
     private val songsLoadingLock = Any()
     @Volatile private var songsLoading: ListenableFuture<List<MediaItem>>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
-    private lateinit var voicePlayer: ExoPlayer
+    // Only a validated, timely capsule needs a second player. Retry on a later
+    // capsule if the device cannot allocate one, keeping the music session alive.
+    private var voicePlayer: ExoPlayer? = null
     private val karaokeProcessor = KaraokeAudioProcessor()
     private var karaokeActive = false
     private val audioEffects = RadioAudioEffectsController(onChanged = { applyMusicVolume(); publishAudioState() })
@@ -160,6 +162,7 @@ class RadioPlaybackService : MediaLibraryService() {
 
     private val youtubePauseCommand = SessionCommand(RadioYoutubePilot.PAUSE_COMMAND, Bundle.EMPTY)
     private fun reorderUpcoming(explicitShuffle: Boolean): Boolean {
+        if (explicitShuffle && !RadioPlaybackActions.canShuffleUpcoming(this, player)) return false
         val start = player.currentMediaItemIndex + 1
         val end = player.mediaItemCount
         if (start !in 1 until end) return false
@@ -202,6 +205,7 @@ class RadioPlaybackService : MediaLibraryService() {
         if (closed) return Futures.immediateCancelledFuture()
         if (!refresh && songs.isNotEmpty()) return Futures.immediateFuture(songs)
         synchronized(songsLoadingLock) {
+            if (closed) return Futures.immediateCancelledFuture()
             if (!refresh && songs.isNotEmpty()) return Futures.immediateFuture(songs)
             songsLoading?.let { return it }
             val loading = SettableFuture.create<List<MediaItem>>()
@@ -226,9 +230,7 @@ class RadioPlaybackService : MediaLibraryService() {
 
     private fun automotiveButtons() = player.currentMediaItem?.mediaId.let { id ->
         val songId = id?.takeIf { it.startsWith("song:") }
-        val canShuffle = (player.currentMediaItemIndex + 1 until player.mediaItemCount)
-            .asSequence().map { player.getMediaItemAt(it).mediaId }
-            .filter { it.startsWith("song:") }.distinct().take(2).count() == 2
+        val canShuffle = RadioPlaybackActions.canShuffleUpcoming(this, player)
         RadioAutoControls.buttons(songId, songId != null && RadioPreferences.isFavorite(this, songId),
             canShuffle, karaokeActive)
     }
@@ -246,6 +248,7 @@ class RadioPlaybackService : MediaLibraryService() {
         override fun onConnectAsync(
             session: MediaSession, controller: MediaSession.ControllerInfo,
         ): ListenableFuture<MediaSession.ConnectionResult> {
+            if (closed) return Futures.immediateFuture(MediaSession.ConnectionResult.reject())
             val result = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
             if (controller.isTrusted) {
                 val car = session.isAutoCompanionController(controller) || session.isAutomotiveController(controller)
@@ -274,6 +277,8 @@ class RadioPlaybackService : MediaLibraryService() {
         }
 
         override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo, command: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
+            if (closed || !::player.isInitialized || !::librarySession.isInitialized || librarySession !== session)
+                return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
             if (command.customAction == youtubePauseCommand.customAction) {
                 val current = player.currentMediaItem
                 val currentVideo = current?.let(RadioCatalog::youtubeFor)
@@ -337,7 +342,7 @@ class RadioPlaybackService : MediaLibraryService() {
                     val to = (from.toLong() + pageSize).coerceAtMost(snapshot.size.toLong()).toInt()
                     result.set(LibraryResult.ofItemList(snapshot.subList(from, to), params))
                 } catch (_: Exception) {
-                    result.set(LibraryResult.ofItemList(emptyList(), params))
+                    result.set(LibraryResult.ofError(SessionError.ERROR_IO))
                 }
             }, MoreExecutors.directExecutor())
             return result
@@ -364,8 +369,8 @@ class RadioPlaybackService : MediaLibraryService() {
                     val item = loaded.get().firstOrNull { it.mediaId == mediaId }
                     result.set(if (item != null) LibraryResult.ofItem(item, null)
                         else LibraryResult.ofError(SessionError.ERROR_BAD_VALUE))
-                } catch (error: Exception) {
-                    result.setException(error)
+                } catch (_: Exception) {
+                    result.set(LibraryResult.ofError(SessionError.ERROR_IO))
                 }
             }, MoreExecutors.directExecutor())
             return result
@@ -409,8 +414,10 @@ class RadioPlaybackService : MediaLibraryService() {
                         RadioPreferences.lastCompleted(this@RadioPlaybackService)), 0)
                 } else if (car && resolved.mediaItems.isNotEmpty()) {
                     val selected = resolved.mediaItems[resolved.startIndex]
+                    // Preserve the circular Browse order inside each priority tier.
+                    val cycle = if (mediaItems.size == 1) resolved.startCycleHere().mediaItems else catalog
                     val rest = RadioPreferences.order(this@RadioPlaybackService,
-                        catalog.filter { it.mediaId != selected.mediaId }, selected.mediaId)
+                        cycle.filter { it.mediaId != selected.mediaId }, selected.mediaId, keepTieOrder = true)
                     RadioQueueResolution(listOf(selected) + rest, 0)
                 } else resolved
                 val index = if (queue.mediaItems.isEmpty()) C.INDEX_UNSET else queue.startIndex
@@ -456,41 +463,6 @@ class RadioPlaybackService : MediaLibraryService() {
         } catch (error: RuntimeException) {
             Log.w("RadioPlayback", "No se pudo observar la salida de audio", error)
         }
-        // Narration plays only a validated local file, not another streaming/cache source.
-        voicePlayer = ExoPlayer.Builder(this).build()
-        voicePlayer.apply {
-            setAudioAttributes(AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
-                .build(), false)
-            volume = RADIO_VOICE_NORMALIZED_VOLUME
-        }
-        voicePlayer.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED && voicePlayer.playbackState == state) finishAnnouncement()
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                val id = capsulePlayback.activeId
-                if (id == 0L || voicePlayer.isPlaying != isPlaying) return
-                if (isPlaying) {
-                    if (!player.playWhenReady || player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE ||
-                        (capsulePlayback.waitingToStart(id) && !player.isPlaying)) {
-                        finishAnnouncement()
-                        return
-                    }
-                    if (capsulePlayback.markAudible(id)) {
-                        localCapsuleMetadata?.let { capsuleHistory.recordAudible(it) }
-                        applyMusicVolume()
-                    }
-                } else if (capsulePlayback.isAudible) {
-                    // Once the voice has begun, an interruption is terminal; never resume fragments.
-                    finishAnnouncement()
-                }
-            }
-
-            override fun onPlayerError(error: PlaybackException) = finishAnnouncement()
-        })
         musicListener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 finishAnnouncement()
@@ -527,12 +499,13 @@ class RadioPlaybackService : MediaLibraryService() {
                 val natural = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
                     reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
                 val endedSong = natural && previous?.startsWith("song:") == true
-                if (endedSong && previous != null) RadioPreferences.recordCompleted(this@RadioPlaybackService, previous)
+                if (endedSong) RadioPreferences.recordCompleted(this@RadioPlaybackService, previous)
                 if (item?.mediaId?.startsWith("song:") == true &&
                     (natural || previous != item.mediaId)) {
                     capsuleCadence.enterSong(item.mediaId, endedSong, previous?.startsWith("commercial:") == true)
                 }
-                if (item != null && player.currentMediaItemIndex == player.mediaItemCount - 1)
+                // A manual Previous from slot zero must be reversible with Next.
+                if (natural && item != null && player.currentMediaItemIndex == player.mediaItemCount - 1)
                     mainHandler.post { if (!closed && player.currentMediaItem?.mediaId == item.mediaId) prepareNextRound() }
                 if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || item == null) {
                     if (item?.mediaId?.startsWith("song:") == true)
@@ -594,6 +567,54 @@ class RadioPlaybackService : MediaLibraryService() {
         }
         // Warm the public song catalog without blocking Android Auto's connection.
         loadSongsIfNeeded()
+    }
+
+    private fun createVoicePlayer(): ExoPlayer {
+        // Narration plays only a validated local file, not another streaming/cache source.
+        val voicePlayer = ExoPlayer.Builder(this).build()
+        try {
+            voicePlayer.apply {
+                setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+                    .build(), false)
+                volume = RADIO_VOICE_NORMALIZED_VOLUME
+            }
+            voicePlayer.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (this@RadioPlaybackService.voicePlayer === voicePlayer &&
+                        state == Player.STATE_ENDED && voicePlayer.playbackState == state) finishAnnouncement()
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    val id = capsulePlayback.activeId
+                    if (id == 0L || this@RadioPlaybackService.voicePlayer !== voicePlayer ||
+                        voicePlayer.isPlaying != isPlaying) return
+                    if (isPlaying) {
+                        if (!player.playWhenReady || player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE ||
+                            (capsulePlayback.waitingToStart(id) && !player.isPlaying)) {
+                            finishAnnouncement()
+                            return
+                        }
+                        if (capsulePlayback.markAudible(id)) {
+                            localCapsuleMetadata?.let { capsuleHistory.recordAudible(it) }
+                            applyMusicVolume()
+                        }
+                    } else if (capsulePlayback.isAudible) {
+                        // Once the voice has begun, an interruption is terminal; never resume fragments.
+                        finishAnnouncement()
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    if (this@RadioPlaybackService.voicePlayer === voicePlayer) finishAnnouncement()
+                }
+            })
+            return voicePlayer
+        } catch (error: RuntimeException) {
+            voicePlayer.release()
+            throw error
+        }
     }
 
     private fun createMusicPlayer(withKaraoke: Boolean): ExoPlayer = RadioMusicPlayerFactory.create(
@@ -704,7 +725,7 @@ class RadioPlaybackService : MediaLibraryService() {
             if (Thread.currentThread().isInterrupted) {
                 file?.delete()
             } else if (!mainHandler.post {
-                    if (!capsulePlayback.waitingToStart(id) || player.currentMediaItem?.mediaId != item.mediaId) {
+                    if (closed || !capsulePlayback.waitingToStart(id) || player.currentMediaItem?.mediaId != item.mediaId) {
                         file?.delete()
                     } else if (file == null || metadata == null || capsuleHistory.repeatsImmediate(metadata) || System.nanoTime() >= deadline || !player.isPlaying) {
                         file?.delete()
@@ -713,10 +734,21 @@ class RadioPlaybackService : MediaLibraryService() {
                         capsuleDownload = null
                         localCapsuleFile = file
                         localCapsuleMetadata = metadata
-                        voicePlayer.volume = RADIO_VOICE_NORMALIZED_VOLUME
-                        voicePlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
-                        voicePlayer.prepare()
-                        voicePlayer.play()
+                        try {
+                            val voice = voicePlayer ?: createVoicePlayer().also { voicePlayer = it }
+                            if (System.nanoTime() >= deadline || !player.isPlaying) {
+                                finishAnnouncement()
+                                return@post
+                            }
+                            voice.volume = RADIO_VOICE_NORMALIZED_VOLUME
+                            voice.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+                            voice.prepare()
+                            voice.play()
+                        } catch (error: RuntimeException) {
+                            Log.w("RadioPlayback", "No se pudo iniciar la cápsula", error)
+                            releaseVoicePlayer()
+                            finishAnnouncement()
+                        }
                     }
                 }) {
                 file?.delete()
@@ -779,8 +811,13 @@ class RadioPlaybackService : MediaLibraryService() {
         capsuleDownload?.cancel(true)
         capsuleDownload = null
         applyMusicVolume()
-        voicePlayer.stop()
-        voicePlayer.clearMediaItems()
+        try {
+            voicePlayer?.stop()
+            voicePlayer?.clearMediaItems()
+        } catch (error: RuntimeException) {
+            Log.w("RadioPlayback", "No se pudo detener la cápsula", error)
+            releaseVoicePlayer()
+        }
         localCapsuleFile?.delete()
         localCapsuleFile = null
         localCapsuleMetadata = null
@@ -794,12 +831,25 @@ class RadioPlaybackService : MediaLibraryService() {
         if (!player.playWhenReady && capsulePlayback.activeId == 0L && player.mediaItemCount == 0) stopSelf()
     }
 
+    private fun releaseVoicePlayer() {
+        val voice = voicePlayer ?: return
+        voicePlayer = null
+        try {
+            voice.release()
+        } catch (error: RuntimeException) {
+            Log.w("RadioPlayback", "No se pudo liberar el reproductor de voz", error)
+        }
+    }
+
     private fun closePlayback() {
         if (closed) return
         closed = true
         mainHandler.removeCallbacksAndMessages(null)
-        songsLoading?.cancel(false)
-        catalogExecutor.shutdown()
+        val pending = synchronized(songsLoadingLock) {
+            catalogExecutor.shutdown()
+            songsLoading
+        }
+        pending?.cancel(false)
         if (audioRouteRegistered) {
             try {
                 getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(audioRouteCallback)
@@ -811,11 +861,11 @@ class RadioPlaybackService : MediaLibraryService() {
             if (::musicListener.isInitialized) player.removeListener(musicListener)
             player.removeAnalyticsListener(audioSessionListener)
         }
-        if (::voicePlayer.isInitialized && ::player.isInitialized) finishAnnouncement()
+        if (::player.isInitialized) finishAnnouncement()
         capsuleExecutor.shutdownNow()
         audioEffects.release()
         if (::librarySession.isInitialized) librarySession.release()
-        if (::voicePlayer.isInitialized) voicePlayer.release()
+        releaseVoicePlayer()
         if (::player.isInitialized) player.release()
         // Cache is process-wide and may still be in use by WorkManager.
     }
