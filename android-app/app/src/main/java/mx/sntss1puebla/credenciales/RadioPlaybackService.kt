@@ -239,6 +239,12 @@ class RadioPlaybackService : MediaLibraryService() {
         if (closed || !::librarySession.isInitialized) return
         // One global update also refreshes the platform PlaybackState in Media3 1.11.
         librarySession.setMediaButtonPreferences(automotiveButtons())
+        updateHomeWidget()
+    }
+
+    private fun updateHomeWidget() {
+        if (!closed && ::player.isInitialized) runCatching { RadioHomeWidget.publish(this, player) }
+            .onFailure { Log.w("RadioPlayback", "No se pudo actualizar el widget", it) }
     }
 
     private fun isOwnPhoneController(session: MediaSession, controller: MediaSession.ControllerInfo): Boolean =
@@ -257,7 +263,8 @@ class RadioPlaybackService : MediaLibraryService() {
                 if (external) result.setAvailablePlayerCommands(RadioPlaybackActions.externalCommands())
                 val commands = RadioAutoControls.commands(car || notification)
                 result.setAvailableSessionCommands(
-                    if (external) commands else commands.buildUpon().add(youtubePauseCommand).build())
+                    if (external) commands else commands.buildUpon().add(youtubePauseCommand)
+                        .add(RadioHomeWidget.setFavoriteCommand).build())
             }
             // Never mutate playback, the user's queue or shuffle mode on connect/reconnect.
             return Futures.immediateFuture(result.build())
@@ -291,6 +298,17 @@ class RadioPlaybackService : MediaLibraryService() {
                 if (!valid) return Futures.immediateFuture(SessionResult(androidx.media3.session.SessionError.ERROR_PERMISSION_DENIED))
                 player.pause()
                 finishAnnouncement() // Music position is unchanged; cancel pending/active speech before opening YouTube.
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            if (command.customAction == RadioHomeWidget.setFavoriteCommand.customAction) {
+                val song = player.currentMediaItem?.mediaId
+                if (!isOwnPhoneController(session, controller) || song == null ||
+                    !song.startsWith("song:") || args.getString(RadioHomeWidget.EXPECTED_SONG) != song ||
+                    !args.containsKey(RadioHomeWidget.FAVORITE))
+                    return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                if (RadioPreferences.setSongFavorite(this@RadioPlaybackService, song,
+                    args.getBoolean(RadioHomeWidget.FAVORITE))) applyTastes()
+                refreshButtons()
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             if (command.customAction == RadioAutoControls.favorite.customAction) {
@@ -488,6 +506,9 @@ class RadioPlaybackService : MediaLibraryService() {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION))
                     refreshButtons()
+                if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                    Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_PLAYER_ERROR))
+                    updateHomeWidget()
             }
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 karaokeProcessor.enabled = karaokeActive && item?.mediaId?.startsWith("song:") == true
@@ -555,6 +576,7 @@ class RadioPlaybackService : MediaLibraryService() {
             .setMediaButtonPreferences(automotiveButtons())
             .build()
         publishAudioState()
+        updateHomeWidget()
         mainHandler.post(positionRefresh)
         mainHandler.postDelayed(catalogRefresh, 60_000)
         mainHandler.postDelayed(networkProbe, 30_000)
@@ -844,6 +866,7 @@ class RadioPlaybackService : MediaLibraryService() {
     private fun closePlayback() {
         if (closed) return
         closed = true
+        runCatching { RadioHomeWidget.publish(this, null) }
         mainHandler.removeCallbacksAndMessages(null)
         val pending = synchronized(songsLoadingLock) {
             catalogExecutor.shutdown()

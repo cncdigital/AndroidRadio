@@ -29,10 +29,15 @@ internal object RadioPreferences {
     }
     fun toggleSong(context: Context, id: String) {
         if (!Regex("song:[1-9][0-9]{0,12}").matches(id)) return
+        setSongFavorite(context, id, !isFavorite(context, id))
+    }
+    fun setSongFavorite(context: Context, id: String, favorite: Boolean): Boolean {
+        if (!Regex("song:[1-9][0-9]{0,12}").matches(id)) return false
         val tastes = read(context)
         val songs = tastes.songs.toMutableSet()
-        if (!songs.add(id)) songs.remove(id)
-        save(context,tastes.copy(songs=songs))
+        val changed = if (favorite) songs.add(id) else songs.remove(id)
+        if (changed) save(context, tastes.copy(songs = songs))
+        return changed
     }
     fun isFavorite(context: Context, id: String): Boolean = context.getSharedPreferences("radio",Context.MODE_PRIVATE).getStringSet("favorite_songs",emptySet())!!.contains(id)
     fun reset(context: Context) {

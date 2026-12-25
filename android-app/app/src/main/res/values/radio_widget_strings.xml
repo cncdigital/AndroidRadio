@@ -1,0 +1,9 @@
+<resources>
+ <string name="radio_widget_name">Radio Sindical · Reproductor</string>
+ <string name="radio_widget_description">Portada, canción, controles y favoritos desde la pantalla de inicio.</string>
+ <string name="radio_widget_open">Abrir Radio Sindical</string>
+ <string name="radio_widget_start">Pulsa reproducir para comenzar</string>
+ <string name="radio_widget_favorite">Guardar en favoritos</string>
+ <string name="radio_widget_favorited">Guardada en favoritos</string>
+ <string name="radio_widget_unfavorite">Quitar de favoritos</string>
+</resources>

@@ -58,3 +58,22 @@ El audio comparte una caché LRU de **10 GiB (10240 MiB)** entre reproducción y
 La versión 0.10.27 amplía la capacidad de 1 a 10 GiB conservando los archivos ya guardados. El indicador toma el límite directamente de la configuración de caché.
 
 Las cápsulas de voz se reproducen después de cada tres canciones completas, sin cápsula inicial por seleccionar una canción.
+
+## Widget de pantalla de inicio (0.10.46, candidato)
+
+Desde el selector de widgets de Android, elige **Radio Sindical · Reproductor**.
+Muestra la portada, título, artista y cinco controles: quitar de favoritos,
+anterior, reproducir/pausar, siguiente y guardar en favoritos. Pulsa la portada
+o el título para abrir la app. El pulgar hacia abajo retira un favorito; no
+bloquea ni elimina la canción. El widget usa la misma sesión Media3 y los mismos
+favoritos locales que el teléfono y Android Auto, sin iniciar un segundo reproductor.
+No cambia las prioridades, cápsulas, karaoke, caché ni preferencias existentes.
+Si el servicio no está activo, reproducir usa su mecanismo vigente de reanudación.
+La tarjeta se refresca por eventos de reproducción, no por consultas periódicas.
+
+Pruebas propuestas en dispositivo: agregar/quitar widget, dos tamaños, pausa y
+reanudar desde inicio, anterior/siguiente, guardar/quitar el mismo favorito y
+ver el corazón en la app, transición de canción con portada tardía, comercial,
+reanudación en frío, ausencia de internet con la caché ya existente, cierre
+explícito de radio y Android Auto estacionado. Requiere APK firmado con el
+certificado original para actualizar la instalación sin perder los datos.
