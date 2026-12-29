@@ -247,6 +247,65 @@ class RadioPlaybackTest {
         }
     }
 
+    @Test fun refreshDuringCommercialOrVoiceKeepsPlaybackAndPosition() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val wav = tone(segmented = true)
+        fun item(id: String) = MediaItem.Builder().setMediaId(id).setUri(Uri.fromFile(wav)).build()
+        val catalog = listOf("song:1", "song:2", "song:3", "song:4").map { item(it) }
+        fun mutedPlayer() = ExoPlayer.Builder(context).build().apply {
+            setAudioAttributes(audioAttributes, false)
+            volume = 0f
+        }
+        try {
+            for (ad in listOf(true, false)) {
+                val current = if (ad) item("commercial:7") else catalog[1]
+                val player = onMain { mutedPlayer() }
+                var voice: ExoPlayer? = null
+                try {
+                    onMain {
+                        val queue = if (ad) listOf(catalog[0], current, catalog[1], catalog[2])
+                            else catalog.take(3)
+                        player.setMediaItems(queue, 1, 500L)
+                        player.prepare()
+                        player.play()
+                        if (!ad) {
+                            voice = mutedPlayer()
+                            voice?.setMediaItem(item("voice:test"))
+                            voice?.prepare()
+                            voice?.play()
+                        }
+                    }
+                    awaitMusic(player)
+                    voice?.let { awaitMusic(it) }
+                    val before = onMain {
+                        val position = player.currentPosition
+                        val voicePosition = voice?.currentPosition
+                        assertTrue(refreshRadioQueue(player, catalog) { it.reversed() })
+                        assertFalse(refreshRadioQueue(player, catalog) { error("Repeated refresh shuffled") })
+                        val expected = if (ad) listOf("song:1", "commercial:7", "song:2", "song:4", "song:3")
+                            else listOf("song:1", "song:2", "song:4", "song:3")
+                        assertEquals(expected, (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId })
+                        assertEquals(1, player.currentMediaItemIndex)
+                        assertTrue(player.currentPosition >= position)
+                        assertTrue(player.playWhenReady)
+                        position to voicePosition
+                    }
+                    Thread.sleep(350)
+                    onMain {
+                        assertEquals(current.mediaId, player.currentMediaItem?.mediaId)
+                        assertTrue(player.currentPosition > before.first)
+                        voice?.let {
+                            assertEquals("voice:test", it.currentMediaItem?.mediaId)
+                            assertTrue(it.currentPosition > requireNotNull(before.second))
+                        }
+                    }
+                } finally {
+                    onMain { voice?.release(); player.release() }
+                }
+            }
+        } finally { wav.delete() }
+    }
+
     @Test fun normalAndKaraokeOutputActuallyAdvanceAndResumeAfterStop() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val wav = tone()

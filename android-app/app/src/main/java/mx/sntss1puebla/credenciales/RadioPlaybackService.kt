@@ -5,6 +5,9 @@ import android.content.Intent
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -38,6 +41,20 @@ import java.io.File
 import java.net.URL
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+
+/** Keep the live item, its position and any unchanged preloaded prefix in Media3. */
+internal fun refreshRadioQueue(player: Player, catalog: List<MediaItem>,
+                               rank: (List<MediaItem>) -> List<MediaItem>): Boolean {
+    val index = player.currentMediaItemIndex
+    val queue = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
+    val tail = RadioCatalogSync.changedTail(queue, index, catalog, { it.mediaId }) { rank(it) }
+        ?: return false
+    val start = index + 1
+    var skip = 0
+    while (skip < tail.size && start + skip < queue.size && queue[start + skip] == tail[skip]) skip++
+    player.replaceMediaItems(start + skip, queue.size, tail.subList(skip, tail.size))
+    return true
+}
 
 /** Exposes the authorized portal library to Android Auto's driver-safe media UI. */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -126,6 +143,42 @@ class RadioPlaybackService : MediaLibraryService() {
     private var tastesPending = false
     private var lastMediaId: String? = null
     @Volatile private var catalogLoadedAt: Long? = null
+    private var announcedIds: Set<String> = emptySet()
+    private var networkMonitor: ConnectivityManager? = null
+    private var reconnect = RadioCatalogSync.Reconnect(false)
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            validationChanged(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+        }
+
+        override fun onLost(network: Network) {
+            validationChanged(false)
+        }
+    }
+
+    private fun validationChanged(validated: Boolean) {
+        if (closed) return
+        val refresh = synchronized(songsLoadingLock) {
+            reconnect.networkChanged(validated, songsLoading != null)
+        }
+        if (refresh) loadSongsIfNeeded(refresh = true)
+    }
+
+    private fun observeNetwork() {
+        try {
+            val manager = getSystemService(ConnectivityManager::class.java) ?: return
+            val caps = manager.getNetworkCapabilities(manager.activeNetwork)
+            synchronized(songsLoadingLock) {
+                reconnect = RadioCatalogSync.Reconnect(
+                    caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true)
+            }
+            manager.registerDefaultNetworkCallback(networkCallback, mainHandler)
+            networkMonitor = manager
+        } catch (error: RuntimeException) {
+            Log.w("RadioPlayback", "Se mantiene la actualización periódica del catálogo", error)
+        }
+    }
+
     private val catalogRefresh = object : Runnable {
         override fun run() {
             if (player.mediaItemCount > 0) loadSongsIfNeeded(refresh = true)
@@ -212,15 +265,18 @@ class RadioPlaybackService : MediaLibraryService() {
             songsLoading = loading
             catalogExecutor.execute {
                 try {
-                    refreshCatalog()
-                    catalogLoadedAt = android.os.SystemClock.elapsedRealtime()
+                    if (refreshCatalog()) catalogLoadedAt = android.os.SystemClock.elapsedRealtime()
                     loading.set(songs)
                 } catch (error: Exception) {
                     Log.w("RadioPlayback", "No se pudo cargar el catálogo", error)
                     if (songs.isNotEmpty()) loading.set(songs) else loading.setException(error)
                 } finally {
-                    synchronized(songsLoadingLock) {
+                    val retry = synchronized(songsLoadingLock) {
                         if (songsLoading === loading) songsLoading = null
+                        reconnect.onRequestFinished()
+                    }
+                    if (retry && !closed) mainHandler.post {
+                        if (!closed) loadSongsIfNeeded(refresh = true)
                     }
                 }
             }
@@ -587,6 +643,7 @@ class RadioPlaybackService : MediaLibraryService() {
                 Log.w("RadioPlayback", "No se pudo programar la precarga", error)
             }
         }
+        observeNetwork()
         // Warm the public song catalog without blocking Android Auto's connection.
         loadSongsIfNeeded()
     }
@@ -780,44 +837,39 @@ class RadioPlaybackService : MediaLibraryService() {
         mainHandler.postDelayed({ if (capsulePlayback.waitingToStart(id)) finishAnnouncement() }, CAPSULE_START_LIMIT_MS)
     }
 
-    private fun refreshCatalog() {
+    private fun refreshCatalog(): Boolean {
         val program = try {
             RadioCatalog.loadProgram(RadioCatalog.qualityFor(this), this, preferCachedAudio = cacheAvailable)
         } catch (error: Exception) {
             reviewedYoutubeVideos = emptyMap()
             throw error
         }
-        if (closed) return
+        if (closed) return false
         reviewedYoutubeVideos = program.songs.mapNotNull { item ->
             RadioCatalog.youtubeFor(item)?.let { item.mediaId to it }
         }.toMap()
-        if (program.songs.isEmpty() && songs.isNotEmpty()) return
-        val previousFirst = RadioPreferences.lastCompleted(this)
         val previousSongs = songs
-        val existing = previousSongs.map { it.mediaId }.toSet()
+        if (!RadioCatalogSync.accept(program.songs.isNotEmpty(), program.fresh, program.offline,
+                previousSongs.isNotEmpty())) return false
+        val existing = previousSongs.mapTo(HashSet()) { it.mediaId }
         val byId = program.songs.associateBy { it.mediaId }
-        val arrivals = if (existing.isEmpty()) emptySet() else byId.keys - existing
-        val ordered = if (existing.isEmpty() || arrivals.isNotEmpty()) {
-            RadioPreferences.order(this, program.songs, previousFirst)
+        val ordered = if (existing.isEmpty() || byId.keys.any { it !in existing }) {
+            RadioPreferences.order(this, byId.values.toList(), RadioPreferences.lastCompleted(this))
         } else previousSongs.mapNotNull { prior -> byId[prior.mediaId] }
         songs = ordered
         mainHandler.post {
-            if (closed) return@post
+            if (closed || songs !== ordered) return@post
             commercials = program.commercials
             intervalMinutes = program.intervalMinutes
-            if (player.currentMediaItem?.mediaId?.startsWith("song:") == true) {
-                val index = player.currentMediaItemIndex
-                val queue = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
-                if (index !in queue.indices) return@post
-                val pending = RadioQueueOrder.refreshedTail(queue, index, ordered, emptySet()) { it.mediaId }
-                val tail = if (arrivals.isEmpty()) pending else {
-                    val ranked = RadioPreferences.order(this, pending.filter { it.mediaId.startsWith("song:") })
-                    RadioQueueOrder.rankedTail(pending, ranked, { it.mediaId }, false)
-                }
-                if (tail != queue.subList(index + 1, queue.size))
-                    player.replaceMediaItems(index + 1, queue.size, tail)
+            // Read the timeline only here. A transition or a player rebuild may have
+            // occurred during the GET. Voice overlays never own this timeline.
+            refreshRadioQueue(player, ordered) { music -> RadioPreferences.order(this, music) }
+            if (announcedIds != byId.keys) {
+                announcedIds = byId.keys.toSet()
+                librarySession.notifyChildrenChanged(RadioCatalog.SONGS_ID, ordered.size, null)
             }
         }
+        return program.fresh
     }
 
     private fun applyTastes() {
@@ -867,6 +919,8 @@ class RadioPlaybackService : MediaLibraryService() {
         if (closed) return
         closed = true
         runCatching { RadioHomeWidget.publish(this, null) }
+        runCatching { networkMonitor?.unregisterNetworkCallback(networkCallback) }
+        networkMonitor = null
         mainHandler.removeCallbacksAndMessages(null)
         val pending = synchronized(songsLoadingLock) {
             catalogExecutor.shutdown()

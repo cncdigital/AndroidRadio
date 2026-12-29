@@ -14,7 +14,8 @@ import android.net.NetworkCapabilities
 /** The car receives the public listening catalog, without administrative records. */
 internal object RadioCatalog {
     data class Fact(val id: String, val text: String)
-    data class Program(val songs: List<MediaItem>, val commercials: List<MediaItem>, val intervalMinutes: Int, val facts: List<Fact>)
+    data class Program(val songs: List<MediaItem>, val commercials: List<MediaItem>, val intervalMinutes: Int, val facts: List<Fact>,
+                       val fresh: Boolean = true, val offline: Boolean = false)
     const val ORIGIN = "https://sntss1puebla.com"
     const val ROOT_ID = "radio-root"
     const val SONGS_ID = "radio-songs"
@@ -40,7 +41,12 @@ internal object RadioCatalog {
                 if (offline) throw java.io.IOException("Offline catalog")
                 if (connection.responseCode != HttpURLConnection.HTTP_OK) throw java.io.IOException("Radio catalog unavailable")
                 val downloaded = connection.inputStream.bufferedReader().use { it.readTextLimited(8_000_000) }
-                JSONObject(downloaded) // Never replace the offline catalog with malformed data.
+                // A 200 with an error object or empty listing is not a usable offline snapshot.
+                val tracks = JSONObject(downloaded).getJSONArray("tracks")
+                require((0 until minOf(tracks.length(), 2_000)).any { index ->
+                    val track = tracks.optJSONObject(index) ?: return@any false
+                    track.optInt("id") > 0 && track.optString("title").isNotBlank()
+                }) { "Radio catalog has no usable tracks" }
                 synchronized(snapshotLock) { snapshot?.let { file ->
                     val atomic = android.util.AtomicFile(file)
                     var output: java.io.FileOutputStream? = null
@@ -118,7 +124,7 @@ internal object RadioCatalog {
                     val id = fact.optString("id").take(100)
                     val words = fact.optString("text").take(500)
                     if (id.isEmpty() || words.isEmpty()) null else Fact(id, words)
-                })
+                }, fresh = freshCatalog, offline = offline)
         } finally {
             connection.disconnect()
         }
